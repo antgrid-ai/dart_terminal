@@ -2855,6 +2855,54 @@ void main() {
       );
     });
 
+    testWidgets('renderState keeps text after an Indic word on its columns', (
+      tester,
+    ) async {
+      if (!hasNativeTerminal) {
+        markTestSkipped('needs the native terminal library');
+        return;
+      }
+
+      // The engine gives each of the three spacing vowel signs its own cell,
+      // so the word fills columns 0-5, where Dart's grapheme rules see only
+      // three clusters. The space is column 6 and "abc" columns 7-9.
+      controller.appendDebugOutput('முடிவு abc');
+
+      final key = GlobalKey();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: key,
+          child: buildView(
+            renderer: GhosttyTerminalRendererMode.renderState,
+            backgroundColor: const Color(0xFF0A0F14),
+            foregroundColor: const Color(0xFFE6EDF3),
+            fontSize: 14,
+            lineHeight: 1.35,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final image = await _captureTerminalImageData(tester, key);
+
+      const headerHeight = 28;
+      final (:charWidth, :linePixels, :padding) = _measureTestMetrics();
+      final rowCenterY = headerHeight + padding + (linePixels ~/ 2);
+      bool inked(int col) => _pixelIsNonBackground(
+        image,
+        x: padding + (col * charWidth) + (charWidth ~/ 2),
+        y: rowCenterY,
+      );
+
+      // The test font has no Tamil glyphs, so only the Latin letters ink.
+      // Re-split by Dart's grapheme rules, the run used to give its three
+      // spare cells to "abc", painting them at columns 4, 6 and 8.
+      expect(inked(6), isFalse, reason: 'column 6 is the space');
+      for (final col in <int>[7, 8, 9]) {
+        expect(inked(col), isTrue, reason: 'column $col holds a letter');
+      }
+      expect(inked(10), isFalse, reason: 'nothing follows "abc"');
+    });
+
     testWidgets(
       'formatter and renderState paint comparable underline coverage',
       (tester) async {

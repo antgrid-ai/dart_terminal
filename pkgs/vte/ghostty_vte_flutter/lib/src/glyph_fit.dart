@@ -38,3 +38,30 @@ void paintGlyphInCells(
   painter.paint(canvas, Offset(-painter.width / 2, -painter.height / 2));
   canvas.restore();
 }
+
+/// Paints [painter]'s shaped word into [cellsRect], the cells the engine gave
+/// its codepoints.
+///
+/// Shaped script rarely matches the engine's count: a consonant with its
+/// vowel sign is one glyph to the font and two cells to the engine. Text that
+/// fits (within [slack]) sits left-aligned on the row baseline like any run.
+/// Wider text is narrowed horizontally only, to exactly the cells' width,
+/// keeping its height so it stays the same size as the text around it. Scaling
+/// both ways, as [paintGlyphInCells] does for one oversized symbol, would
+/// shrink a long word to a sliver.
+void paintShapedTextInCells(
+  Canvas canvas,
+  TextPainter painter,
+  Rect cellsRect, {
+  double slack = 0,
+}) {
+  if (glyphFitsCells(painter.width, cellsRect.width, slack: slack)) {
+    painter.paint(canvas, cellsRect.topLeft);
+    return;
+  }
+  canvas.save();
+  canvas.translate(cellsRect.left, cellsRect.top);
+  canvas.scale(cellsRect.width / painter.width, 1);
+  painter.paint(canvas, Offset.zero);
+  canvas.restore();
+}

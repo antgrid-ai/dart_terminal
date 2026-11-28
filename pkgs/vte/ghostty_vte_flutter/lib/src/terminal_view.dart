@@ -12,6 +12,7 @@ import 'package:ghostty_vte/ghostty_vte.dart';
 import 'contrast.dart';
 import 'glyph_fit.dart';
 import 'keyboard_input.dart';
+import 'shaping_spans.dart';
 import 'terminal_auto_scroll_session.dart';
 import 'terminal_controller.dart';
 import 'terminal_gesture_coordinator.dart';
@@ -5293,13 +5294,42 @@ class _GhosttyTerminalPainter extends CustomPainter {
             ),
             decorationColor: decorationColor,
           );
-          final graphemes = _splitTerminalCells(run.text)
-              .toList(growable: false);
+          // Block elements are graphics: their foreground often matches a
+          // neighbouring cell's background (TUI borders). A text contrast
+          // floor would turn that fill into a stripe.
+          Color glyphColor(String character) =>
+              character.runes.length == 1 &&
+                  _terminalBlockGlyphSpec(character.runes.first) != null
+              ? _resolveNativeForeground(
+                  style: run.style,
+                  defaultForeground: defaultForeground,
+                  defaultBackground: defaultBackground,
+                  nativeDefaultForeground: nativeDefaultForeground,
+                  nativeDefaultBackground: nativeDefaultBackground,
+                  metadataColor: _resolveMetadataBackgroundColor(
+                    metadata: run.metadata,
+                    fallback: run.metadataBackground,
+                  ),
+                  hasHyperlink: run.linkClass == _LinkClass.accent,
+                  applyContrast: false,
+                )
+              : textForeground;
+          if (run.needsClusterShaping) {
+            _paintShapedRun(
+              canvas,
+              run: run,
+              rect: rect,
+              textStyle: textStyle,
+              glyphColor: glyphColor,
+            );
+            continue;
+          }
+          // The engine's own cells, not [run.text] re-split by Dart's grapheme
+          // rules: wherever the two segmentations disagree, re-splitting
+          // shifts every later glyph off its engine-assigned column.
+          final graphemes = run.cellTexts;
           if (graphemes.isNotEmpty) {
-            final graphemeWidths =
-                run.graphemeCellWidths.length == graphemes.length
-                ? run.graphemeCellWidths
-                : _measureTerminalCellWidths(run.text, run.width);
+            final graphemeWidths = run.graphemeCellWidths;
             final canPaintAsSingleRun =
                 graphemes.length == run.width &&
                 graphemeWidths.every((widthCells) => widthCells == 1) &&
@@ -5378,26 +5408,7 @@ class _GhosttyTerminalPainter extends CustomPainter {
                   ),
                   widthCells: widthCells,
                   textStyle: textStyle,
-                  // Block elements are graphics: their foreground often
-                  // matches a neighbouring cell's background (TUI borders).
-                  // A text contrast floor would turn that fill into a stripe.
-                  color:
-                      character.runes.length == 1 &&
-                          _terminalBlockGlyphSpec(character.runes.first) != null
-                      ? _resolveNativeForeground(
-                          style: run.style,
-                          defaultForeground: defaultForeground,
-                          defaultBackground: defaultBackground,
-                          nativeDefaultForeground: nativeDefaultForeground,
-                          nativeDefaultBackground: nativeDefaultBackground,
-                          metadataColor: _resolveMetadataBackgroundColor(
-                            metadata: run.metadata,
-                            fallback: run.metadataBackground,
-                          ),
-                          hasHyperlink: run.linkClass == _LinkClass.accent,
-                          applyContrast: false,
-                        )
-                      : textForeground,
+                  color: glyphColor(character),
                 );
                 textX += cellWidth;
               }
@@ -5407,6 +5418,99 @@ class _GhosttyTerminalPainter extends CustomPainter {
         }
       }
     }
+  }
+
+  /// Paints a run holding script that only renders right when shaped across
+  /// cells (see [shapingSpans]): each such word as one paragraph fitted to the
+  /// cells the engine gave it, every other cell as the per-glyph path paints
+  /// it. Placement comes from the engine's own cells, never from re-splitting
+  /// [_NativeRenderRun.text], whose grapheme count disagrees with the cell
+  /// count for these scripts.
+  void _paintShapedRun(
+    Canvas canvas, {
+    required _NativeRenderRun run,
+    required Rect rect,
+    required TextStyle textStyle,
+    required Color Function(String character) glyphColor,
+  }) {
+    canvas.save();
+    canvas.clipRect(
+      Rect.fromLTRB(
+        rect.left - charWidth,
+        rect.top - rect.height,
+        rect.right + charWidth,
+        rect.bottom + rect.height,
+      ),
+    );
+    for (final span in shapingSpans(run.cellTexts, run.graphemeCellWidths)) {
+      final spanRect = Rect.fromLTWH(
+        rect.left + (span.startOffsetCells * charWidth),
+        rect.top,
+        span.widthCells * charWidth,
+        rect.height,
+      );
+      if (!span.shaped) {
+        _paintCellGlyph(
+          canvas,
+          span.text,
+          cellRect: spanRect,
+          widthCells: span.widthCells,
+          textStyle: textStyle,
+          color: glyphColor(span.text),
+        );
+        continue;
+      }
+      // Shaped words are laid out unconstrained (their natural width decides
+      // whether they get narrowed) and cached like single runs, so a screen
+      // of Indic text is not re-shaped through font fallback every frame.
+      _TerminalTextPainterKey shapedKey({
+        required Color color,
+        required TextDecoration decoration,
+      }) => _TerminalTextPainterKey(
+        text: span.text,
+        width: double.infinity,
+        fontSize: fontSize,
+        lineHeight: textStyle.height!,
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFamilyFallback,
+        fontPackage: fontPackage,
+        letterSpacing: 0,
+        color: color,
+        fontWeight: textStyle.fontWeight!,
+        fontStyle: textStyle.fontStyle!,
+        decoration: decoration,
+        decorationStyle: textStyle.decorationStyle!,
+        decorationColor: textStyle.decorationColor!,
+      );
+      final decoration = textStyle.decoration ?? TextDecoration.none;
+      if (decoration != TextDecoration.none) {
+        // A word that fits leaves its spare cells bare, and a narrowed one
+        // would carry its decoration only as wide as its ink. Stretch the
+        // decoration alone across exactly the span's cells, so the run's
+        // underline/strikethrough stays continuous under the word.
+        final decorationPainter = nativeRunPainterCache.resolve(
+          shapedKey(color: const Color(0x00000000), decoration: decoration),
+        );
+        if (decorationPainter.width > 0) {
+          canvas.save();
+          canvas.clipRect(spanRect);
+          canvas.translate(spanRect.left, spanRect.top);
+          canvas.scale(spanRect.width / decorationPainter.width, 1);
+          decorationPainter.paint(canvas, Offset.zero);
+          canvas.restore();
+        }
+      }
+      final painter = nativeRunPainterCache.resolve(
+        shapedKey(color: textStyle.color!, decoration: TextDecoration.none),
+      );
+      paintShapedTextInCells(
+        canvas,
+        painter,
+        spanRect,
+        slack: _glyphFitSlack(span.widthCells),
+      );
+    }
+    canvas.restore();
   }
 
   /// Paints one grapheme into [cellRect], the [widthCells] cells the engine
@@ -6243,7 +6347,9 @@ class _GhosttyTerminalPainter extends CustomPainter {
     var runStartCol = 0;
     var runWidth = 0;
     final runText = StringBuffer();
+    final runCellTexts = <String>[];
     final runGraphemeCellWidths = <int>[];
+    var runNeedsClusterShaping = false;
     void flushCurrentRun() {
       final firstCell = cells[runStart];
       final firstStyleColors = _resolveNativeStyleColors(
@@ -6268,7 +6374,9 @@ class _GhosttyTerminalPainter extends CustomPainter {
           startCol: runStartCol,
           width: runWidth,
           text: text,
+          cellTexts: List<String>.unmodifiable(runCellTexts),
           graphemeCellWidths: List<int>.unmodifiable(runGraphemeCellWidths),
+          needsClusterShaping: runNeedsClusterShaping,
           linkClass: linkClassOf(runStart),
           hasRenderableText: text.isNotEmpty,
         ),
@@ -6276,7 +6384,9 @@ class _GhosttyTerminalPainter extends CustomPainter {
       runStartCol += runWidth;
       runWidth = 0;
       runText.clear();
+      runCellTexts.clear();
       runGraphemeCellWidths.clear();
+      runNeedsClusterShaping = false;
     }
 
     for (var index = 0; index < cells.length; index++) {
@@ -6301,7 +6411,10 @@ class _GhosttyTerminalPainter extends CustomPainter {
       runWidth += currentCell.width;
       if (currentCell.text.isNotEmpty) {
         runText.write(currentCell.text);
+        runCellTexts.add(currentCell.text);
         runGraphemeCellWidths.add(currentCell.width);
+        runNeedsClusterShaping =
+            runNeedsClusterShaping || cellNeedsClusterShaping(currentCell.text);
       }
 
       if (index == cells.length - 1) {
@@ -7205,7 +7318,9 @@ final class _NativeRenderRun {
     required this.startCol,
     required this.width,
     required this.text,
+    required this.cellTexts,
     required this.graphemeCellWidths,
+    required this.needsClusterShaping,
     required this.hasRenderableText,
     required this.linkClass,
   });
@@ -7217,7 +7332,17 @@ final class _NativeRenderRun {
   final int startCol;
   final int width;
   final String text;
+
+  /// Each cell's text as the engine segmented it, parallel to
+  /// [graphemeCellWidths]. [text] re-split by Dart's grapheme rules can merge
+  /// cells the engine kept apart (an Indic consonant and its spacing vowel
+  /// sign), losing which cells each piece belongs to.
+  final List<String> cellTexts;
   final List<int> graphemeCellWidths;
+
+  /// Whether any of [cellTexts] needs shaping with its neighbours (see
+  /// [cellNeedsClusterShaping]), decided once while the run is collected.
+  final bool needsClusterShaping;
   final bool hasRenderableText;
   final int linkClass;
 }
