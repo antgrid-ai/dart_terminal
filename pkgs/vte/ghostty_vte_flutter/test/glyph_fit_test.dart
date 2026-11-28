@@ -29,9 +29,12 @@ void main() {
     WidgetTester tester,
     TextPainter painter, {
     double slack = 0,
+    void Function(Canvas, TextPainter, Rect, {double slack}) paint =
+        paintGlyphInCells,
+    Rect rect = cellRect,
   }) async {
     final recorder = ui.PictureRecorder();
-    paintGlyphInCells(Canvas(recorder), painter, cellRect, slack: slack);
+    paint(Canvas(recorder), painter, rect, slack: slack);
     final picture = recorder.endRecording();
     final width = canvasSize.width.toInt();
     // Image work must run outside the test's fake-async zone or it never
@@ -94,5 +97,56 @@ void main() {
     expect(bounds.width, closeTo(cellRect.width, 1));
     expect(bounds.height, closeTo(cellRect.width, 1));
     expect(bounds.center.dy, closeTo(cellRect.center.dy, 1));
+  });
+
+  group('paintShapedTextInCells', () {
+    // Three cells, as a consonant + vowel sign + consonant word holds.
+    const cellsRect = Rect.fromLTWH(20, 20, 30, 20);
+
+    TextPainter word(String text) => TextPainter(
+      text: TextSpan(
+        text: text,
+        style: const TextStyle(
+          fontSize: 10,
+          height: 1,
+          color: Color(0xFFFFFFFF),
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+
+    testWidgets('a word that fits paints unscaled at the cells origin', (
+      tester,
+    ) async {
+      final bounds = await paintedBounds(
+        tester,
+        word('MM'),
+        paint: paintShapedTextInCells,
+        rect: cellsRect,
+      );
+
+      expect(bounds, isNotNull);
+      expect(bounds!.left, cellsRect.left);
+      expect(bounds.width, 20);
+      expect(bounds.height, closeTo(10, 1));
+    });
+
+    testWidgets('a wider word is narrowed to the cells but keeps its height', (
+      tester,
+    ) async {
+      final bounds = await paintedBounds(
+        tester,
+        word('MMMMMM'),
+        paint: paintShapedTextInCells,
+        rect: cellsRect,
+      );
+
+      expect(bounds, isNotNull);
+      expect(bounds!.left, cellsRect.left);
+      expect(bounds.width, closeTo(cellsRect.width, 1));
+      expect(bounds.height, closeTo(10, 1));
+      expect(bounds.top, closeTo(cellsRect.top, 1));
+    });
   });
 }
