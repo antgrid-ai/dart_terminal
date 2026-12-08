@@ -78,4 +78,65 @@ void main() {
       expect(spans.map((span) => span.startOffsetCells), [0, 2, 3]);
     });
   });
+
+  group('shapedSpanRoom', () {
+    // க ா, space, கீ — two words a space apart.
+    const cells = ['க', 'ா', ' ', 'கீ'];
+    final spans = shapingSpans(cells, [1, 1, 1, 1]);
+    final first = spans[0];
+    final last = spans[2];
+
+    test('lends part of the space after a word', () {
+      expect(
+        shapedSpanRoom(cells, first, blankAfterRun: false),
+        shapedSpanRoomCells,
+      );
+    });
+
+    test('lends nothing when text follows the word directly', () {
+      const touching = ['க', 'ா', 'a'];
+      expect(
+        shapedSpanRoom(
+          touching,
+          shapingSpans(touching, [1, 1, 1]).first,
+          blankAfterRun: true,
+        ),
+        0,
+      );
+    });
+
+    test('at the end of the run, follows what comes after the run', () {
+      expect(
+        shapedSpanRoom(cells, last, blankAfterRun: true),
+        shapedSpanRoomCells,
+      );
+      expect(shapedSpanRoom(cells, last, blankAfterRun: false), 0);
+    });
+
+    test('never lends the cursor cell', () {
+      expect(
+        shapedSpanRoom(
+          cells,
+          first,
+          blankAfterRun: false,
+          cursorOffsetCells: 2,
+        ),
+        0,
+      );
+      expect(
+        shapedSpanRoom(cells, last, blankAfterRun: true, cursorOffsetCells: 4),
+        0,
+      );
+      // A cursor anywhere else leaves the room alone.
+      expect(
+        shapedSpanRoom(
+          cells,
+          first,
+          blankAfterRun: false,
+          cursorOffsetCells: 3,
+        ),
+        shapedSpanRoomCells,
+      );
+    });
+  });
 }

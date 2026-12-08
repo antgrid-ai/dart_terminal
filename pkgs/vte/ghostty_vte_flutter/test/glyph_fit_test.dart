@@ -148,5 +148,36 @@ void main() {
       expect(bounds.height, closeTo(10, 1));
       expect(bounds.top, closeTo(cellsRect.top, 1));
     });
+
+    testWidgets('a word within its lent room spills unscaled', (tester) async {
+      final bounds = await paintedBounds(
+        tester,
+        word('MMMM'),
+        paint: (canvas, painter, rect, {double slack = 0}) =>
+            paintShapedTextInCells(canvas, painter, rect, room: 15),
+        rect: cellsRect,
+      );
+
+      expect(bounds, isNotNull);
+      expect(bounds!.left, cellsRect.left);
+      expect(bounds.width, 40);
+    });
+
+    testWidgets('a word wider than cells and room is narrowed to both', (
+      tester,
+    ) async {
+      final bounds = await paintedBounds(
+        tester,
+        word('MMMMMM'),
+        paint: (canvas, painter, rect, {double slack = 0}) =>
+            paintShapedTextInCells(canvas, painter, rect, room: 15),
+        rect: cellsRect,
+      );
+
+      expect(bounds, isNotNull);
+      expect(bounds!.left, cellsRect.left);
+      expect(bounds.width, closeTo(cellsRect.width + 15, 1));
+      expect(bounds.height, closeTo(10, 1));
+    });
   });
 }
