@@ -74,6 +74,42 @@ final class ShapingSpan {
   final bool shaped;
 }
 
+/// How much of a blank cell after it, in cells, a shaped word wider than its
+/// own cells may draw into.
+///
+/// Fonts draw these scripts far wider than the engine's cell count (a Tamil
+/// word often wants half as much again), so such a word is narrowed to fit.
+/// Part of a blank cell after it is room it can take instead. A quarter was
+/// chosen by eye: half a cell widened the letters more but left Tamil words
+/// visibly closer to their neighbours than English words are to theirs.
+/// The amount is fixed rather than every blank cell that follows: a word must
+/// not change width each time output lands further along the row, which
+/// streaming text does constantly.
+const double shapedSpanRoomCells = 0.25;
+
+/// The room, in cells, [span] may borrow past its own cells:
+/// [shapedSpanRoomCells] when the cell right after it is blank, else none.
+///
+/// Inside a run every cell holds text (an empty cell always starts a run of
+/// its own), so the next cell is blank only as a space. A span that ends the
+/// run is followed by a blank cell when [blankAfterRun] says so. The cursor's
+/// cell, given as [cursorOffsetCells] columns from the run's start, is never
+/// lent: the cursor is drawn over it.
+double shapedSpanRoom(
+  List<String> cellTexts,
+  ShapingSpan span, {
+  required bool blankAfterRun,
+  int? cursorOffsetCells,
+}) {
+  final endOffset = span.startOffsetCells + span.widthCells;
+  if (cursorOffsetCells == endOffset) return 0;
+  final next = span.firstCell + span.cellCount;
+  final blank = next < cellTexts.length
+      ? cellTexts[next] == ' '
+      : blankAfterRun;
+  return blank ? shapedSpanRoomCells : 0;
+}
+
 /// Splits a run's cells into what to paint: each maximal sequence of
 /// neighbouring cells that need shaping (see [cellNeedsClusterShaping])
 /// becomes one shaped span, and every other cell is a span of its own.

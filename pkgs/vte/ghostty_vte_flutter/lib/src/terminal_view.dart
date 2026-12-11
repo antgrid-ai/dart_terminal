@@ -4805,6 +4805,7 @@ class _GhosttyTerminalPainter extends CustomPainter {
         linePixels: linePixels,
         rowsData: nativeRender.rowsData,
         runsByRow: nativeRuns,
+        cursor: nativeRender.cursor,
         phase: phase,
       );
       paintPhase(_NativeRenderPhase.backgrounds);
@@ -5195,6 +5196,7 @@ class _GhosttyTerminalPainter extends CustomPainter {
     required double linePixels,
     required List<GhosttyTerminalRenderRow> rowsData,
     required List<List<_NativeRenderRun>> runsByRow,
+    required GhosttyTerminalRenderCursor cursor,
     required _NativeRenderPhase phase,
   }) {
     for (var rowIndex = 0; rowIndex < rowsData.length; rowIndex++) {
@@ -5237,7 +5239,17 @@ class _GhosttyTerminalPainter extends CustomPainter {
       if (phase != _NativeRenderPhase.text) {
         continue;
       }
-      for (final run in runs) {
+      // Blink phase is deliberately ignored: a shaped word next to the cursor
+      // would otherwise change width on every blink.
+      final cursorCol =
+          showCursor &&
+              cursor.visible &&
+              cursor.hasViewportPosition &&
+              cursor.row == rowIndex
+          ? cursor.col
+          : null;
+      for (var runIndex = 0; runIndex < runs.length; runIndex++) {
+        final run = runs[runIndex];
         if (run.width <= 0 || _hiddenByBlink(run.style.blink)) {
           continue;
         }
@@ -5315,12 +5327,22 @@ class _GhosttyTerminalPainter extends CustomPainter {
                 )
               : textForeground;
           if (run.needsClusterShaping) {
+            final nextRun = runIndex + 1 < runs.length
+                ? runs[runIndex + 1]
+                : null;
             _paintShapedRun(
               canvas,
               run: run,
               rect: rect,
               textStyle: textStyle,
               glyphColor: glyphColor,
+              blankAfterRun:
+                  nextRun != null &&
+                  nextRun.width > 0 &&
+                  !nextRun.hasRenderableText,
+              cursorOffsetCells: cursorCol == null
+                  ? null
+                  : cursorCol - run.startCol,
             );
             continue;
           }
@@ -5432,6 +5454,8 @@ class _GhosttyTerminalPainter extends CustomPainter {
     required Rect rect,
     required TextStyle textStyle,
     required Color Function(String character) glyphColor,
+    required bool blankAfterRun,
+    required int? cursorOffsetCells,
   }) {
     canvas.save();
     canvas.clipRect(
@@ -5503,11 +5527,18 @@ class _GhosttyTerminalPainter extends CustomPainter {
       final painter = nativeRunPainterCache.resolve(
         shapedKey(color: textStyle.color!, decoration: TextDecoration.none),
       );
+      final roomCells = shapedSpanRoom(
+        run.cellTexts,
+        span,
+        blankAfterRun: blankAfterRun,
+        cursorOffsetCells: cursorOffsetCells,
+      );
       paintShapedTextInCells(
         canvas,
         painter,
         spanRect,
         slack: _glyphFitSlack(span.widthCells),
+        room: roomCells * charWidth,
       );
     }
     canvas.restore();
